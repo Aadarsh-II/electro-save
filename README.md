@@ -2,18 +2,30 @@
 
 IoT energy telemetry pipeline. Smart meters publish readings over MQTT. Readings are buffered in Kafka, written to MySQL in idempotent batches, and served to dashboards through a Redis-backed read API.
 
-```
-IoT devices ──MQTT──▶ Mosquitto ──▶ mqtt-bridge ──▶ Kafka (6 partitions, keyed by device)
-                                                        │
-                                                        ▼
-                                              ingest-worker (batch consumer)
-                                     one transaction per batch │ after commit
-                                                        ▼       ▼
-                                      MySQL (daily partitions)  Redis (write-through latest,
-                                                        ▲       ▲       evict changed days)
-                                          miss          │       │ hit
-Dashboard ──HTTP──▶ read-api ───────────────────────────┴───────┘
-                    (read-only DB user, own connection pool, request coalescing)
+```mermaid
+flowchart LR
+    meters["Smart meters"] -- "MQTT, QoS 1" --> mosq["Mosquitto"]
+    mosq --> bridge["mqtt-bridge"]
+    bridge -- "acks=all" --> kafka[["Kafka: electrosave.readings<br/>6 partitions, key = device id"]]
+    bridge -- "bad shape" --> dlt[["dead-letter topic"]]
+    kafka --> worker["ingest-worker<br/>batch consumer"]
+    worker -- "invalid values" --> dlt
+    worker -- "one transaction per batch" --> mysql[("MySQL<br/>daily partitions")]
+    worker -- "after commit: write latest,<br/>evict changed days" --> redis[("Redis")]
+    clients["Dashboards"] -- "HTTP" --> api["read-api<br/>read-only DB user"]
+    api -- "hit" --> redis
+    api -. "miss" .-> mysql
+
+    classDef svc fill:#dae8fc,stroke:#6c8ebf,color:#000
+    classDef msg fill:#ffe6cc,stroke:#d79b00,color:#000
+    classDef store fill:#d5e8d4,stroke:#82b366,color:#000
+    classDef bad fill:#f8cecc,stroke:#b85450,color:#000
+    classDef ext fill:#f5f5f5,stroke:#666666,color:#000
+    class bridge,worker,api svc
+    class mosq,kafka msg
+    class mysql,redis store
+    class dlt bad
+    class meters,clients ext
 ```
 
 | Module | Role |
@@ -23,6 +35,16 @@ Dashboard ──HTTP──▶ read-api ─────────────�
 | `ingest-worker` | Kafka batch consumer. Validates, dedupes, writes MySQL, refreshes Redis, maintains partitions, owns the schema (Flyway) |
 | `read-api` | REST API for dashboards. Cache-aside reads with TTL jitter and single-flight loading |
 | `device-simulator` | Fake smart-meter fleet that also sends duplicates, late readings and malformed messages |
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Architecture](docs/architecture.md) | Components, write and read paths, guarantees, failure modes, design trade-offs |
+| [Data model](docs/data-model.md) | MySQL schema and partitions, message format, topics, Redis keys |
+| [API reference](docs/api.md) | Endpoints, parameters, responses, errors |
+| [Operations](docs/operations.md) | Configuration, metrics, lag, dead letters, scaling, troubleshooting |
+| [docs/architecture.drawio](docs/architecture.drawio) | Editable diagrams: system, write path, read path, data model. Open in [diagrams.net](https://app.diagrams.net) or VS Code. |
 
 ## Run it
 
@@ -59,9 +81,11 @@ docker run --rm -v "$PWD":/src -v electrosave-m2:/root/.m2 -w /src maven:3.9-ecl
 | `GET /api/devices/{id}/usage/hourly?date=YYYY-MM-DD` | Hourly buckets for one UTC day (default today) |
 | `GET /api/devices/{id}/usage/daily?from=&to=` | Daily totals, up to 31 days (default last 7) |
 
-Ingest metrics: `GET :8081/actuator/metrics/electrosave.ingest.{received,inserted,duplicates,rejected}`.
+Full parameters, responses and errors are in [docs/api.md](docs/api.md). Ingest metrics are at `GET :8081/actuator/metrics/electrosave.ingest.*`; see [docs/operations.md](docs/operations.md#metrics).
 
 ## Design decisions
+
+The short version. The reasoning, trade-offs and failure modes are in [docs/architecture.md](docs/architecture.md).
 
 **Buffer between devices and the database.** Devices publish to MQTT, and the bridge forwards to Kafka keyed by `device_id`. Bursts and deploys build up as consumer lag instead of dropped readings. Each device's readings stay in order within a partition, and data can be replayed. The bridge sends the MQTT ack only after Kafka's `acks=all` confirmation. The broker session is persistent, so a crashed bridge gets the un-acked messages redelivered.
 
