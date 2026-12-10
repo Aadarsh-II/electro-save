@@ -1,0 +1,27 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: read-api
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/${MYSQL_DATABASE:electrosave}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+    # SELECT-only user, created by config/mysql/init/01-users.sh
+    username: ${MYSQL_RO_USER:electrosave_ro}
+    password: ${MYSQL_RO_PASSWORD:electrosave-ro-dev}
+    hikari:
+      pool-name: read-api
+      # Separate from the ingest pool, so a write burst can't starve dashboard reads.
+      maximum-pool-size: ${READ_API_DB_POOL:10}
+      read-only: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+      timeout: 500ms
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,info

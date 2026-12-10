@@ -1,0 +1,55 @@
+server:
+  port: ${SERVER_PORT:8081}
+
+spring:
+  application:
+    name: ingest-worker
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/${MYSQL_DATABASE:electrosave}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
+    username: ${MYSQL_USER:electrosave}
+    password: ${MYSQL_PASSWORD:electrosave-dev}
+    hikari:
+      pool-name: ingest
+      # One connection per consumer thread, plus partition maintenance and cache read-back.
+      maximum-pool-size: ${INGEST_DB_POOL:5}
+  flyway:
+    enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+      timeout: 2s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9094}
+    consumer:
+      group-id: ingest-worker
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Micro-batching: take up to 500 records, waiting up to 500 ms for 64 KB to accumulate.
+      max-poll-records: ${INGEST_MAX_POLL_RECORDS:500}
+      fetch-min-size: 64KB
+      fetch-max-wait: 500ms
+    listener:
+      type: batch
+      ack-mode: batch
+      # Should not exceed the topic's partition count (6).
+      concurrency: ${INGEST_CONCURRENCY:3}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,info
+
+electrosave:
+  ingest:
+    max-lateness: ${INGEST_MAX_LATENESS:7d}
+  partitions:
+    days-ahead: 3
+    retention-days: ${READINGS_RETENTION_DAYS:30}

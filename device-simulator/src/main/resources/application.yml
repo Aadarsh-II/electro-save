@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: device-simulator
+  main:
+    web-application-type: none
+
+electrosave:
+  sim:
+    mqtt-url: ${MQTT_URL:tcp://localhost:1883}
+    devices: ${SIM_DEVICES:50}
+    interval: ${SIM_INTERVAL:2s}
+    duplicate-rate: ${SIM_DUPLICATE_RATE:0.03}
+    late-rate: ${SIM_LATE_RATE:0.02}
+    invalid-rate: ${SIM_INVALID_RATE:0.005}
